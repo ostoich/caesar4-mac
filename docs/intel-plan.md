@@ -1,140 +1,124 @@
 # Initiative: Caesar IV on Intel Macs
 
-Written 21 December 2026 as the next initiative after release 1.0. **Not started.** Work begins when you say so, and each step waits for your go-ahead. Only reading and a trial compile in a scratch folder were done for this page.
+Written 21 December 2026 and rewritten the same day, once the first test Mac was known: a 27-inch iMac from late 2013. **Not started.** Each step waits for your go-ahead. Only reading and trials in a scratch folder were done for this page.
 
 Marks: **(C)** checked in the code or by a test here, **(P)** from the projects' or Apple's own pages, **(E)** an estimate.
 
 ## The goal
 
-Someone with an Intel Mac downloads the same installer, picks their own copy of the game, and plays. Nothing changes for Apple silicon: same speed, same pictures, and still nothing of the game in the installer.
+Someone with an Intel Mac, even an old one, downloads an installer made for it, picks their own copy of the game, and plays.
+
+**It is a second edition, apart from the first.** It has its own graphics library, build script, installer and download. The Apple silicon edition stays as it is.
 
 ## In short
 
-- **The graphics decide it.** mtld3d, which draws the game with Metal, refuses any graphics chip that isn't Apple's (C). It did support Intel Macs until 20 November 2026 and then removed that on purpose (C). The old code is in its history, so this is mostly bringing something back, not inventing it.
-- **The translated game is the easy part.** It is plain C and compiles for Intel, apart from two small places of ours (C).
-- **How old the Mac is matters as much as its processor.** The port asks for macOS 26, which runs on only four Intel models (P). An older iMac needs the port to run on an older macOS.
-- **Speed is the open risk.** An older Intel core is perhaps a third to half as fast as this Mac's (E). Small and middling cities should be playable; the biggest will not be smooth.
-- **It can't be finished without a real Intel Mac.** This Mac can test the processor side, but not Intel or AMD graphics.
+- **An iMac from 2013 looks possible.** The first version of this page said mtld3d's shaders need macOS 12. That is only the number mtld3d sets. They need Metal 2.1, which is what macOS 10.14 has (C).
+- **The game was tried that way here.** With every shader held to Metal 2.1, Caralis loads and looks the same as today (C). That was on Apple's chip; an NVIDIA chip hasn't drawn anything yet.
+- **The biggest unknown is the graphics chip's driver.** Apple and NVIDIA stopped working on it years ago, and only the iMac itself can show whether it draws correctly.
+- **The second unknown is speed.** One core of that iMac is perhaps a third as fast as this Mac's (E).
 
-So the order is: find out which Mac, prove the graphics, and only then do the rest.
+So the first thing to make is a small check program for the iMac, before any larger work.
 
-## Which Macs
+## The test Macs
 
-Apple's newest macOS for each Intel iMac (P), and what the port would need there:
-
-| iMac | Newest macOS | What it takes, besides the graphics |
+| | iMac 27-inch, late 2013 | MacBook Pro with Touch Bar |
 |---|---|---|
-| 27-inch, 2020 | 26 | Nothing more |
-| 2019, and iMac Pro 2017 | 15 | Build for macOS 15 |
-| 2017 | 13 | Also a replacement for one Metal setting that came with macOS 15 |
-| Late 2015 | 12 | Also do without MetalFX, which came with macOS 13 and which we don't use |
-| Mid 2015 and older | 11 or less | Left out: mtld3d's shaders need macOS 12 |
+| Processor | Core i7, 3.5 GHz, 4 cores | Not known yet |
+| Memory | 16 GB | Not known yet |
+| Graphics | NVIDIA GeForce GTX 780M, 4 GB | Intel's own, some with AMD as well |
+| macOS | 10.14.6, at most 10.15 (P) | At most 12 to 26, by year (P) |
+| Screen | 2560 × 1440 | |
+| Reached | From afar: programs are sent to it, results come back | |
 
-The other Intel Macs with macOS 26 are the MacBook Pro 16-inch 2019, the MacBook Pro 13-inch 2020 with four ports, and the Mac Pro 2019. macOS 27 runs on no Intel Mac.
+**The iMac sets the floor: macOS 10.14.** A program made for 10.14 also runs on the newer Intel Macs, so one Intel edition should serve them all. It stays on 10.14: 10.15 would bring nothing we need.
 
-**Proposal:** aim at macOS 15 first, which covers 2019 and later and is what mtld3d supported on Intel. Go down to 13 only if the Mac we test on needs it.
+If the MacBook is close by, it is the easier Mac to test on: the same edition, tried without sending anything.
 
-## What ties the port to Apple silicon
+## What is shared, and what is apart
 
-### Graphics: mtld3d
+| Part | |
+|---|---|
+| Translating the game (`tools/`) | Shared. It gives the same C code for both |
+| The Mac side of the port (`port/`) | Shared, with a few checks for older systems. On Apple silicon the compiler leaves them out |
+| The graphics library | Apart: our patches on a copy of mtld3d, in a new folder `intel/` |
+| Build script, installer, download | Apart, in `intel/` |
 
-Commit `d4181285` there, "Support only Apple Silicon with an arm64 Wine", took the Intel paths out. The project's native library, the one we use, is 12 days younger, so **it has never run on an Intel Mac** (C). With only the refusal lifted, these would go wrong (C, from reading):
+**Why not split everything:** `port/` holds the game's window, sound, saving, keys and fixes. In two copies, every later fix would have to be made twice.
 
-- **Memory.** An Intel Mac's graphics chip usually has memory of its own. The old code copied each change over to it; today's assumes one shared memory. Buffers would probably work, slowly. A texture that must be shared would be refused.
-- **16-bit textures.** They use formats only Apple's chips have. None of the game's 502 `.dds` files is 16-bit, but whether the game makes such textures while running wasn't checked.
-- **Texture views** need a permission set that is no longer set.
-- **Smooth sampling of 32-bit float textures** is always promised, and many Intel and AMD chips can't do it.
-- **The crash reporter** has only the arm64 half.
+**What splitting the graphics library gains:** the Intel copy can stay on one version of mtld3d for good. The first plan's biggest risk, carrying the Intel patches through every update, goes away.
 
-The ways to get graphics:
+## What was tried (C)
 
-| Way | For | Against |
+- **Tools:** Xcode 27.3 here still makes Intel programs for macOS 10.14, although it only promises 12 and later. Rust's own floor is 10.12.
+- **Our code:** 53 of 57 files compile for Intel and macOS 10.14, with any call to something newer counted as an error. The other four use nine newer calls between them (a window style, icons, the display's name and the like), plus the registers printed after a crash. The 57 include 11 of the game's 281 translated files. This is the one-thread program; the one players get needs one more Intel half, `MACHINE_OF_THREAD` in `port/patch_runtime.py`.
+- **mtld3d's shaders:** 2.1 is the oldest language they compile in; 2.0 refuses them.
+- **mtld3d's calls:** of about 310, some 20 are newer than macOS 10.14. Most only report or measure. Three matter:
+
+| Newer call | Needed for | Instead |
 |---|---|---|
-| **A. Bring the removed paths back** onto the version we use, as patches of ours applied to a copy | One library for both kinds of Mac. The old code is known, and its authors' automatic tests ran on Intel with macOS 15 | 81 changes later, 22 of about 86 files don't take the old code as it is. Every update of mtld3d means doing it again |
-| B. Use the last version with Intel support (v0.15.5) on Intel only | The Intel code is whole | The native library has to be brought to it, and two versions behave differently |
-| C. Ask mtld3d to take Intel back | Least upkeep for us | They removed it deliberately, about 10,000 lines. Writing to them needs your yes |
-| D. DXVK on MoltenVK instead | Still recommended for Intel by MoltenVK's authors | MoltenVK is no longer developed by Khronos, the Mac version of DXVK leaves out Direct3D 9, and all our drawing would be tested anew |
+| Texture views with swapped channels (10.15) | 24-bit and 8-bit textures: 162 of the game's 502 | Convert them when they are loaded |
+| `setMathMode` (15) | Every shader | `fastMathEnabled` |
+| MetalFX (13) | Nothing of ours | Leave it out |
 
-**Proposal: A,** with C asked once A works, because working patches are a better question than a wish. `installer/make.sh` already builds mtld3d in a copy of its own, so `third_party/` stays unmodified.
+- **mtld3d's removed Intel code** (commit `d4181285`): in 41 of 60 source files it goes back in cleanly; 19 need work by hand. It handles graphics chips with memory of their own, which this iMac has. It never ran on macOS older than 15, nor in the native library we use, which is younger.
 
-A useful find: the old version had settings (`intel.managedMemory`, `intel.expandPacked16`, `intel.linearAlign256`, `intel.denyFloat32Filtering`) that make an Apple chip take the Intel paths. Brought back too, they let most of this be tested here. Their own text warns that a forgotten copy to graphics memory only shows on a real Intel Mac.
+Not tried: anything on an Intel Mac or under Rosetta.
 
-### The processor: our code and the translated game
+## If the graphics don't work
 
-- **The trial compile** (C): 33 of our 34 files (those we change from pcrecomp included), the 11 runtime files we take from pcrecomp as they are, and a sample of 12 of the game's 281 translated files compile for Intel. Our own and the sampled ones also compile with macOS 11 as the oldest system. That is for the one-thread program; compiling is not running, and nothing was run.
-- **Two places need an Intel half:** how a thread finds its registers (`MACHINE_OF_THREAD` in `port/patch_runtime.py`), which `caesar4-mt`, the program players get, depends on; and the list of registers printed after a crash (`port/main.m`).
-- **Fixed to `arm64`:** `port/Makefile`, `port/lift_cc.sh`, `build.sh`, `installer/make.sh`, `installer/licences.py`, and `tools/host/build.sh`.
-- **Rounding can differ in the last digit.** On Apple silicon the compiler may join a multiplication and an addition into one step; plain Intel code can't. The Intel result should be the closer one to the original game (E), but comparisons between the two Macs won't match bit for bit.
-- **Order between threads** is stricter on Intel, so threads that work here should work there (E).
-
-### The installer
-
-- **Its parts are arm64 only and ask for macOS 26** (C): its window, the graphics library and innoextract. The Python package with the disassembler is arm64 only too.
-- **`build.sh` stops** on a Mac without Apple silicon, and downloads the arm64 Rust.
-- **Apple's command line tools** for older macOS bring an older compiler. The port has only been built with those of macOS 26 and 27.
-- **Building takes longer.** It took 7 minutes 23 seconds here, on 16 cores. An iMac with four older cores may need an hour or more (E), so the installer must say so. It already keeps the Mac awake.
-
-**Proposal: one installer for both kinds of Mac,** with both halves inside, so nobody has to know which Mac they have. It makes a `Caesar IV.app` for that Mac only. The download grows from 6 MB to about 12 MB (E).
-
-## Testing
-
-| Where | What it can show | What it can't |
-|---|---|---|
-| This Mac, Apple silicon build | That nothing got worse | Anything about Intel |
-| This Mac, Intel build under Rosetta | The translated game, threads, sound, saving, and mtld3d's Intel paths on Apple's chip | Intel or AMD graphics, and real speed |
-| A real Intel Mac | Everything | |
-
-- **Rosetta isn't installed here** (C). It comes from Apple with one command, and needs your yes.
-- **There is a deadline of sorts.** macOS 27, which this Mac runs, is the last one with full Rosetta (P). So do the Rosetta tests before this Mac moves to macOS 28.
-- **GitHub's Intel machines** could compile our own code after each change. They must never get the game or code translated from it.
-- **The real Mac doesn't have to be here.** A small test program without anything of the game can be sent to it: it reports the model, macOS and graphics chip, draws a few test pictures, and saves them with a log to send back.
+The way out is a graphics layer of our own on OpenGL, which macOS 10.14 has, with [MojoShader](https://github.com/icculus/mojoshader) (zlib licence) to translate the game's shaders. That is far more work, weeks rather than days (E), so it gets its own decision and isn't part of this plan.
 
 ## Steps
 
-Sizes, not dates. **S** is like a step of the hotkey plan, each of which was done within a day; **M** is like the installer, which took about a day; **?** can't be sized before the trial.
+**S** is about a day or less, **M** a few days, **?** can't be sized yet.
 
-**Step 0. Which Mac (you).** Model, year, macOS version, graphics and memory, all in Apple menu > About This Mac. Also whether it can be borrowed or only reached from afar.
+**Step 1. A check program for the iMac (S).** A small app without anything of the game. It reports what the graphics chip can do, compiles mtld3d's shaders, draws a few pictures with the texture kinds the game uses, times the processor and the graphics, and leaves one file to send back.
+- *Go on if* the pictures are right. This is the cheapest way to find out whether the rest is worth it.
 
-**Step 1. The graphics trial (?).** The step that decides.
-- Bring the removed paths back in a copy of mtld3d, with the four settings, and build it for both processors.
-- Check here, with the Intel paths on: main menu, Caralis and Roma et Nero look the same as today.
-- Send the small test program to the real Intel Mac.
-- *Go on if* its pictures are right. *Stop, or turn to way D, if* the paths can't be brought back or the chip draws wrongly for reasons we can't find.
+**Step 2. The Intel graphics library (?).** The removed code brought back in `intel/`, and the newer calls replaced.
+- *Check here:* the main menu, Caralis and Roma et Nero, with mtld3d's old settings that force the Intel paths on Apple's chip.
+- *Check there:* the check program again, now through the real library.
 
-**Step 2. The Intel program (S to M).** The two missing halves, and the processor as a setting of the build.
-- *Check:* `tools/difftest_fast.py` and `tools/ehdiff.sh` built for Intel, then under Rosetta the main menu, the first mission, Caralis, saving and loading. The Apple silicon program must come out the same as before.
+**Step 3. The Intel program (M).** The missing halves, the older window calls, built for 10.14.
+- *Check here, under Rosetta:* `tools/difftest_fast.py`, `tools/ehdiff.sh`, the first mission, saving and loading. The Apple silicon program must come out the same as before.
 
-**Step 3. On the real Intel Mac (M).** `build.sh` by hand, before any installer work.
-- *Check:* the first mission, a middling city, sound, full screen, saving and loading, and playing with a mouse, since an iMac may have no trackpad.
-- *Measure:* frames a second in the first mission, Caralis and Roma et Nero at the graphics levels, loading time, build time, memory.
-- *Decide with you:* is it pleasant to play? If only small cities are, the README says so.
+**Step 4. The game on the iMac (M).** The whole game for the first time, from the iMac owner's own copy.
+- *Measure:* frames a second in the first mission, Caralis and a big city, loading time, memory.
+- *Decide with you:* is it pleasant to play?
 
-**Step 4. Older macOS (S for 15, S more for 13).** Lower the version every part asks for, replace the newer Metal setting, and build with that macOS's own command line tools.
+**Step 5. The Intel installer (M).** It has to work with what macOS 10.14 offers. Two ways for the compiler, to be decided then:
+- Apple's command line tools for that system, from 2019 (Xcode 11.3.1 is the last that runs there (P)).
+- A compiler of our own inside the installer, with our side of the port already compiled. Only the game's code is then compiled on the iMac, and nothing of Apple's is needed. The download is larger, perhaps 100 MB (E).
+- *Check:* a whole install on the iMac from a downloaded copy.
 
-**Step 5. The installer (M).** Both halves in one app, the right message on a Mac that is too old, an honest word about the build time, signed and checked by Apple.
-- *Check:* a whole install on the Intel Mac from a downloaded copy, and one on Apple silicon.
+**Step 6. Release (S).** A download of its own, marked for Intel Macs, and a line in the README. Publishing needs your yes.
 
-**Step 6. Release (S).** README ("What you need"), the results page, and the release itself. Publishing needs your yes.
+## What to expect (E)
+
+- **Small and first cities:** 40 to 60 frames a second. A small city takes a third of one core here at 60.
+- **A city like Caralis:** 15 to 25. It keeps one whole core busy here at 60.
+- **The largest cities:** not playable. Roma et Nero is already slow here.
+- **Making the app:** an hour or more, against 7 minutes here.
 
 ## Risks
 
-1. **Upkeep.** With way A, Intel support is ours alone to carry through every later version of mtld3d. If that gets too heavy, Intel can stay on an older version of the library.
-2. **Speed.** The work in big cities is mostly on one core, and that is where older Intel Macs are weakest. The 60 fps plan is closed; this initiative doesn't reopen it.
-3. **Few players.** Intel Macs get no new macOS after 26. The original game also runs on them in Windows, through Boot Camp. The initiative is worth it for people who don't want Windows, not for the numbers.
-4. **Different graphics chips.** Intel's own and AMD's differ, and we will have tested one Mac.
+1. **The NVIDIA driver** draws wrongly or stops. Step 1 looks for this first.
+2. **Testing from afar is slow.** Every try is a program sent and a file sent back, so each must report as much as it can.
+3. **Speed** in larger cities. The 60 fps plan is closed, and this doesn't reopen it.
+4. **Rosetta's last macOS with full support is 27** (P), which this Mac runs. Step 3 should be done before it moves on.
 
 ## Decisions
 
-Open, for when we start:
+Made on 21 December 2026: try it on the iMac too, as a separate edition with its own installer.
 
-1. Which Intel Mac to test on (step 0). It sets the oldest macOS and the graphics chip.
-2. Way A for the graphics, as proposed?
-3. One installer for both kinds of Mac, as proposed?
-4. May Rosetta be installed on this Mac?
-5. How slow is too slow? A suggestion: 30 frames a second in the first missions, and 20 in a city like Caralis.
+Open:
+
+1. Start with step 1?
+2. For step 2: may Rust's Intel files be downloaded here?
+3. For step 3: may Rosetta be installed here?
+4. How slow is too slow? A suggestion: 30 frames a second in the first missions, 20 in a city like Caralis.
 
 ## Sources
 
-- Apple: [Macs that run macOS 26](https://support.apple.com/en-us/122867), [iMac models and their newest macOS](https://support.apple.com/en-us/108054), [the end of Rosetta](https://developer.apple.com/news/?id=w5ngl9k2)
-- [MoltenVK](https://github.com/KhronosGroup/MoltenVK), [DXVK for Mac](https://github.com/Gcenx/DXVK-macOS)
+- Apple: [iMac models and their newest macOS](https://support.apple.com/en-us/108054), [MacBook Pro models](https://support.apple.com/en-us/108052), [Xcode 11.3.1](https://developer.apple.com/documentation/xcode-release-notes/xcode-11_3_1-release-notes), [the end of Rosetta](https://developer.apple.com/news/?id=w5ngl9k2)
 - mtld3d: commit `d4181285` and the README before it, in `third_party/mtld3d`

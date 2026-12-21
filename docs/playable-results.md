@@ -398,6 +398,6 @@ Agreed on 11 December 2026: **each step gets its own plan, and work starts once 
    1. A 40-minute run of Roma et Nero at Fast, to check that the game's memory stays level past the 36 minutes where it used to run out (see "The game's own memory runs out at Fast"; tested for 20 minutes).
    2. A double free at 0x8898E7: a route goal's Process deletes its search at +0x10 without clearing it, and Activate deletes it again when a walk fails and +0x61 (search again) is set. Found in the code, not seen happening; map-edge goals have +0x61 cleared.
    3. Map-edge searches: why so many people leave at Fast, and keeping the way out of each district instead of searching again for every person who leaves.
-9. **Intel Macs: the next initiative,** written down on 21 December 2026 and not started. See [intel-plan.md](intel-plan.md): the port and the installer on Intel, with the graphics tried first.
+9. **Intel Macs: the next initiative,** written down on 21 December 2026 and not started. See [intel-plan.md](intel-plan.md): a separate edition with its own graphics library and installer, down to an iMac from 2013 with macOS 10.14.
 
 Two ideas, not decided: a tutorial of the game's rules, and more cheat codes.
