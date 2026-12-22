@@ -260,7 +260,7 @@ static void count_frame(void) {
 
 // ---- wrappers, found again by host pointer so the game sees one object per object
 static uint32_t vtables[K_count]; enum { NB = 1 << 16 };
-typedef struct node { struct node *next; void *host; uint32_t guest; int kind; uint64_t bytes; int pool; void *who[10]; } node_t;
+typedef struct node { struct node *next; void *host; uint32_t guest; int kind; uint64_t bytes; int pool; void *who[10]; uint32_t *parts; } node_t;
 static node_t *bucket[NB]; static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
 static node_t **slot_of(void *h) { return &bucket[(uintptr_t)h * 0x9E3779B97F4A7C15ull >> 48]; }
 static void lock_count(node_t *n, int sign);
@@ -270,7 +270,7 @@ static uint32_t wrap(void *host, int kind) {
     if (!n || n->kind != kind) {                         // new, or an address reused by another kind of object
         if (!vtables[kind]) vtables[kind] = hle_com_vtable(V_all[kind]);
         uint32_t g = hle_va(hle_alloc(16)); MEM32(g) = vtables[kind]; MEM32(g + 4) = (uint32_t)kind; *(void **)hle_ptr(g + 8) = host;
-        if (!n) { n = malloc(sizeof *n); n->host = host; n->next = *slot_of(host); *slot_of(host) = n; } else lock_count(n, -1);
+        if (!n) { n = calloc(1, sizeof *n); n->host = host; n->next = *slot_of(host); *slot_of(host) = n; } else lock_count(n, -1);
         n->guest = g; n->kind = kind; lock_count(n, 1);
     }
     uint32_t g = n->guest; pthread_mutex_unlock(&mx); return g;
@@ -278,7 +278,7 @@ static uint32_t wrap(void *host, int kind) {
 static void m_AddRef(void) { void *h = this_host(); RET(((uint32_t (*)(void *))VT(h, 1))(h), 1); }
 static void m_Release(void) {
     uint32_t g = A32(0); void *h = host_of(g); uint32_t r = ((uint32_t (*)(void *))VT(h, 2))(h);
-    if (!r) { pthread_mutex_lock(&mx); node_t **p = slot_of(h); while (*p && (*p)->host != h) p = &(*p)->next; if (*p && (*p)->guest == g) { node_t *d = *p; *p = d->next; lock_count(d, -1); free(d); hle_free(hle_ptr(g)); } pthread_mutex_unlock(&mx); }
+    if (!r) { pthread_mutex_lock(&mx); node_t **p = slot_of(h); while (*p && (*p)->host != h) p = &(*p)->next; if (*p && (*p)->guest == g) { node_t *d = *p; *p = d->next; lock_count(d, -1); free(d->parts); free(d); hle_free(hle_ptr(g)); } pthread_mutex_unlock(&mx); }
     RET(r, 1);
 }
 static int tex_kind(void *o) { if (!o) return K_tex; uint32_t t = ((uint32_t (*)(void *))VT(o, 10))(o); return t == 4 ? K_voltex : t == 5 ? K_cube : K_tex; }   // GetType
@@ -437,6 +437,19 @@ static uint64_t game_holds(uint32_t below, uint32_t *top, int *regions) {       
     return held;
 }
 static struct { uint64_t n[4], bytes[4], made, gone; } live[K_count];
+// mtld3d keeps each buffer, and each level of each texture (of each face of a cube), in a block of its own: padded to whole 16 KB
+// pages and, above 64 KB, taken from its allocator as the next power of two. boxes[]: those blocks by kind, pool and size
+// asked for, with the bytes asked for, padded and taken. part_add() is called with each block of a resource made or gone
+enum { NSIZE = 8 }; static struct { uint64_t n, bytes, padded, taken; } boxes[3][5][NSIZE];      // vertex buffers, index buffers, textures; pool 4: DEFAULT, write-only and static, given back after each upload
+static struct { uint64_t n, parts, padded, taken; } whole[3][5];                    // the same resources, had each one block for all its levels
+static const uint32_t size_to[NSIZE] = { 1024, 4096, 16384, 65536, 262144, 1048576, 4194304, ~0u };
+static uint64_t padded_to(uint64_t bytes) { return ((bytes ? bytes : 1) + 16383) & ~16383ull; }
+static uint64_t taken_for(uint64_t padded) { if (padded <= 65536) return padded; uint64_t t = 65536; while (t < padded) t *= 2; return t; }
+static void part_add(int k, int pool, uint32_t bytes, int sign) {
+    uint64_t padded = padded_to(bytes), taken = taken_for(padded);
+    int i = 0; while (bytes > size_to[i]) i++;
+    int b = k == K_vb ? 0 : k == K_ib ? 1 : 2; boxes[b][pool][i].n += sign, boxes[b][pool][i].bytes += (int64_t)sign * bytes, boxes[b][pool][i].padded += (int64_t)sign * padded, boxes[b][pool][i].taken += (int64_t)sign * taken;
+}
 static uint64_t fmt_bytes(uint32_t f, uint64_t w, uint64_t h, uint64_t d) {
     if (f >= 0x31545844 && f <= 0x35545844 && (f & 0xFFFFFF) == 0x545844) return ((w + 3) / 4) * ((h + 3) / 4) * d * (f == 0x31545844 ? 8 : 16);   // DXT1-5
     int b = f == 28 || f == 50 || f == 41 ? 1 : (f >= 23 && f <= 26) || f == 51 || f == 60 || f == 80 || f == 81 || f == 111 ? 2 : f == 36 || f == 113 || f == 115 ? 8 : f == 116 ? 16 : 4;
@@ -446,20 +459,24 @@ static void lock_count(node_t *n, int sign) {
     if (!port_trace("lockmem")) return;
     int k = n->kind; void *o = n->host;
     if (sign > 0) {
-        uint32_t d[8] = { 0 }; n->bytes = 0; n->pool = 0;
+        uint32_t d[8] = { 0 }, part[128]; int parts = 0, box = -1; n->bytes = 0; n->pool = 0;
         if (k == K_tex || k == K_cube || k == K_voltex) {
             uint32_t levels = ((uint32_t (*)(void *))VT(o, 13))(o);
             for (uint32_t l = 0; l < levels; l++) {
                 memset(d, 0, sizeof d); ((uint32_t (*)(void *, uint32_t, void *))VT(o, 17))(o, l, d);
-                n->bytes += k == K_voltex ? fmt_bytes(d[0], d[4], d[5], d[6]) : fmt_bytes(d[0], d[6], d[7], 1) * (k == K_cube ? 6 : 1);
+                uint64_t one = k == K_voltex ? fmt_bytes(d[0], d[4], d[5], d[6]) : fmt_bytes(d[0], d[6], d[7], 1);
+                for (int f = 0; f < (k == K_cube ? 6 : 1); f++) { n->bytes += one; if (parts < 127) part[parts++] = (uint32_t)one; }
             }
             n->pool = d[3] & 3;
-        } else if (k == K_vb || k == K_ib) { ((uint32_t (*)(void *, void *))VT(o, 13))(o, d); n->bytes = d[4]; n->pool = d[3] & 3; }
+        } else if (k == K_vb || k == K_ib) { ((uint32_t (*)(void *, void *))VT(o, 13))(o, d); n->bytes = d[4]; n->pool = d[3] & 3; box = !n->pool && (d[2] & 0x218) == 8 ? 4 : n->pool; part[parts++] = d[4]; }
         else if (k == K_surf) { ((uint32_t (*)(void *, void *))VT(o, 12))(o, d); n->bytes = fmt_bytes(d[0], d[6], d[7], 1); n->pool = d[3] & 3; }
         memset(n->who, 0, sizeof n->who);
         if (k == K_vb || k == K_ib || k == K_tex) { void *f[13]; int m = backtrace(f, 13); for (int i = 3; i < m; i++) n->who[i - 3] = f[i]; }
+        free(n->parts); n->parts = NULL; if (parts) { n->parts = malloc((parts + 2) * 4); n->parts[0] = parts; n->parts[1] = box < 0 ? n->pool : box; memcpy(n->parts + 2, part, parts * 4); }
         live[k].made++;
     } else live[k].gone++;
+    for (uint32_t i = 0; n->parts && i < n->parts[0]; i++) part_add(k, n->parts[1], n->parts[i + 2], sign);
+    if (n->parts) { int b = k == K_vb ? 0 : k == K_ib ? 1 : 2, p = n->parts[1]; uint64_t z = padded_to(n->bytes); whole[b][p].n += sign, whole[b][p].parts += (int64_t)sign * n->parts[0], whole[b][p].padded += (int64_t)sign * z, whole[b][p].taken += (int64_t)sign * taken_for(z); }
     live[k].n[n->pool] += sign; live[k].bytes[n->pool] += sign * n->bytes;
 }
 static void lock_census(void) {
@@ -486,7 +503,12 @@ static void lock_census(void) {
         uint64_t h = x->kind; for (int i = 0; i < 10; i++) h = (h ^ (uint64_t)x->who[i]) * 0x100000001B3ull;
         for (uint64_t j = h % NW; ; j = (j + 1) % NW) if (!w[j].who || (w[j].kind == x->kind && !memcmp(w[j].who, x->who, sizeof x->who))) { w[j].who = x->who; w[j].kind = x->kind; w[j].n++; w[j].bytes += x->bytes; break; }
     }
+    typeof(boxes) bx; memcpy(bx, boxes, sizeof bx); typeof(whole) wh; memcpy(wh, whole, sizeof wh);
     pthread_mutex_unlock(&mx);
+    for (int b = 0; b < 3; b++) for (int p = 0; p < 5; p++) for (int i = 0; i < NSIZE; i++) if (bx[b][p][i].n)
+        port_log("lock memory: %s blocks, pool %c, up to %u KB: %llu, asked %.2f MB, padded %.2f MB, taken %.2f MB", b == 0 ? "vb" : b == 1 ? "ib" : "texture", "DMSXR"[p], i == NSIZE - 1 ? 0 : size_to[i] >> 10, bx[b][p][i].n, bx[b][p][i].bytes / 1048576.0, bx[b][p][i].padded / 1048576.0, bx[b][p][i].taken / 1048576.0);
+    for (int b = 0; b < 3; b++) for (int p = 0; p < 5; p++) if (wh[b][p].n)
+        port_log("lock memory: %llu %s of pool %c in %llu blocks; in one block each: padded %.2f MB, taken %.2f MB", wh[b][p].n, b == 0 ? "vb" : b == 1 ? "ib" : "textures", "DMSXR"[p], wh[b][p].parts, wh[b][p].padded / 1048576.0, wh[b][p].taken / 1048576.0);
     for (int top = 0; top < 8; top++) {
         int best = -1; for (int j = 0; j < NW; j++) if (w[j].n && (best < 0 || w[j].n > w[best].n)) best = j;
         if (best < 0) break;
