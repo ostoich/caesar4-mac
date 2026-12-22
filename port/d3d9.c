@@ -532,5 +532,8 @@ static void k_zero1(void) { RET(0, 1); } static void k_zero2(void) { RET(0, 2); 
 static void k_zero0(void) { RET(0, 0); }
 void port_d3d_init(void) {
     static win32hle_shim t[] = { { "Direct3DCreate9", k_Direct3DCreate9 }, { "D3DPERF_BeginEvent", k_zero2 }, { "D3DPERF_EndEvent", k_zero0 }, { "D3DPERF_SetOptions", k_zero1 }, { "D3DPERF_GetStatus", k_zero0 }, { 0, 0 } };
+    // mtld3d keeps up to 512 MB of old buffer copies in Lock memory until the GPU is done with them; its author says 64 is safe (github.com/athei/mtld3d/issues/1471).
+    // The later entry wins, so ours goes in front of what is set by hand
+    const char *set = getenv("MTLD3D_CONFIG"); char *all; if (asprintf(&all, "memory.vbibRetentionCapMB=64;%s", set ? set : "") > 0) { setenv("MTLD3D_CONFIG", all, 1); free(all); }
     win32hle_register(t); counting = port_trace("d3dcount"), tracking = port_trace("d3dstate"); if (getenv("D3DSTATE_DIFF")) diff_phase = 0; int32_t r = mtld3d_set_lock_memory_source(reserve, NULL); if (r) hle_fatal("mtld3d refused our Lock memory: %08X", r);
 }

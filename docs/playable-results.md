@@ -316,6 +316,18 @@ Added 13 December 2026. Roma et Nero at Fast stopped after about five minutes wi
   - **At Normal**, 20 minutes: these searches stop after the first five minutes, and the game's memory grows 2 to 5 MB a minute, more slowly as time goes on (860 MB at 5 minutes, 914 MB at 19).
   - **Not known:** why so many people leave at Fast, and whether the original game does the same on a PC.
   - **Tools.** `TRACE=heapmem` (`port/heapmem.c`) logs the live blocks every minute, by size class and by the game functions that made them, and counts these searches by their result. It also counts the map-edge searches alive, by size and age, says where the four largest began and are now, and logs where the first 25 found the edge or failed, and which person failed more than once. It is not in the Makefile's list: add `heapmem.o` to `OURS` on the make command line. The logs are in `work/port/measure/heapmem/`.
+- **Fewer old copies kept**, 22 December 2026. When the game writes into a buffer, mtld3d keeps the old copy until the GPU is done with it. While a city loads these copies pile up, and Lock memory never shrinks again. mtld3d allows 512 MB of them; the port now sets 64 (`memory.vbibRetentionCapMB`, in `port_d3d_init` in `port/d3d9.c`). mtld3d's author [says 64 is safe](https://github.com/athei/mtld3d/issues/1471): the picture stays the same, and the price is a wait for the GPU in frames that write many buffers.
+
+  | Lock memory taken | With 512 | With 64 |
+  |---|---|---|
+  | Roma et Nero, 30 seconds after loading | 1,104 MB | 688 MB |
+  | Roma et Nero, rainstorm, camera turning | 1,552 MB | 1,376 MB |
+  | Roma et Nero, many fires at Fast | 1,120 MB | 1,008 MB |
+  | Caralis, camera turning | 640 MB | 512 MB |
+
+  - **Frame times are the same.** Caralis with the camera turning and no frame limit, nine runs of a minute: 13.3 to 15.0 ms a frame with 64, 14.0 to 17.0 ms with 512. A tenth run, with 64, took 24.5 ms with hitches of up to 105 ms. It was slow before the camera turned too, and three more pairs didn't repeat it, so something else was probably using the Mac.
+  - **To change it**, set it by hand, which wins: `MTLD3D_CONFIG=memory.vbibRetentionCapMB=512 port/play.sh`. Raise it if the camera hitches while turning. Other options in `MTLD3D_CONFIG` still work.
+  - **Not checked:** hours of play. No run lasted more than 4 minutes after loading.
 - **Not checked:** a shower and fires at once, and hours of play at Normal.
 
 ## Tools for finding faults
